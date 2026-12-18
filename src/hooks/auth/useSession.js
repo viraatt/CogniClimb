@@ -15,9 +15,24 @@ export function useSession() {
   useEffect(() => {
     let mounted = true
 
-    supabase.auth.getSession().then(({ data }) => {
-      if (mounted) setSession(data.session ?? null)
-    })
+    supabase.auth
+      .getSession()
+      .then(({ data, error }) => {
+        if (mounted) {
+          if (error) {
+            console.warn('Supabase session fetch error:', error)
+            setSession(null)
+          } else {
+            setSession(data?.session ?? null)
+          }
+        }
+      })
+      .catch((err) => {
+        if (mounted) {
+          console.warn('Supabase session initialization network error:', err)
+          setSession(null)
+        }
+      })
 
     const { data: subscription } = supabase.auth.onAuthStateChange(
       (_event, nextSession) => {

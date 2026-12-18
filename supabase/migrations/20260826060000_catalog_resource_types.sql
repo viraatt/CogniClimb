@@ -8,6 +8,10 @@ ALTER TABLE courses ADD COLUMN IF NOT EXISTS pass_criteria text;
 CREATE INDEX IF NOT EXISTS idx_courses_resource_type ON courses(resource_type);
 
 -- Update match_courses function to return resource_type, deliverable, and pass_criteria
+-- NOTE: Postgres forbids CREATE OR REPLACE FUNCTION when the return type changes, so
+-- drop the prior version first. (Nothing in the schema depends on it — only edge
+-- functions call it at request time.)
+drop function if exists match_courses(vector(768), integer);
 create or replace function match_courses(
   query_embedding vector(768),
   match_count integer default 10

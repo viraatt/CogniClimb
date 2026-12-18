@@ -26,5 +26,22 @@ export async function getPath() {
     .slice()
     .sort((a, b) => a.order_index - b.order_index)
 
-  return { id: data.id, generatedAt: data.generated_at, steps }
+  const courseIds = [...new Set(steps.map((s) => s.course_id).filter(Boolean))]
+  const prereqMap = {}
+
+  if (courseIds.length > 0) {
+    const { data: prereqs, error: prereqError } = await supabase
+      .from('prerequisites')
+      .select('course_id, prerequisite_course_id')
+      .in('course_id', courseIds)
+
+    if (!prereqError && prereqs) {
+      for (const row of prereqs) {
+        if (!prereqMap[row.course_id]) prereqMap[row.course_id] = []
+        prereqMap[row.course_id].push(row.prerequisite_course_id)
+      }
+    }
+  }
+
+  return { id: data.id, generatedAt: data.generated_at, steps, prereqMap }
 }

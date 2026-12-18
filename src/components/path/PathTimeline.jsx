@@ -140,6 +140,8 @@ export default function PathTimeline({ onChanged }) {
     )
   }
 
+  const stepByCourseId = new Map(path.steps.map((s) => [s.course_id, s]))
+
   // Group steps by milestone for the marker headers.
   const milestones = []
   for (const step of path.steps) {
@@ -235,11 +237,13 @@ export default function PathTimeline({ onChanged }) {
 
             <ol className="ml-3 flex flex-col gap-3 border-l pl-5">
               {milestone.steps.map((step) => {
-                const globalIndex = path.steps.findIndex((s) => s.id === step.id)
-                const prevStep = globalIndex > 0 ? path.steps[globalIndex - 1] : null
-                // Sequential Prerequisite Unlock Rule:
-                // Step is unlocked if it's the first step, or the immediately preceding step is complete, or step is already complete.
-                const isUnlocked = globalIndex === 0 || prevStep?.status === 'complete' || step.status === 'complete'
+                const prereqIds = path.prereqMap?.[step.course_id] ?? []
+                const unmetPrereqs = prereqIds
+                  .map((id) => stepByCourseId.get(id))
+                  .filter((prereqStep) => prereqStep && prereqStep.status !== 'complete')
+                // Prerequisite-DAG Unlock Rule:
+                // Step is unlocked if it is already complete or all in-path prerequisites are complete.
+                const isUnlocked = step.status === 'complete' || unmetPrereqs.length === 0
 
                 return (
                   <li key={step.id} className="relative">
@@ -352,7 +356,7 @@ export default function PathTimeline({ onChanged }) {
                         <div className="flex flex-wrap items-center gap-2">
                           {!isUnlocked ? (
                             <span className="text-[11px] text-amber-500/90 font-medium">
-                              Complete Course #{prevStep?.order_index} ({prevStep?.courses?.title}) to unlock
+                              Complete {unmetPrereqs.map((p) => `#${p.order_index} (${p.courses?.title ?? 'Prerequisite'})`).join(', ')} to unlock
                             </span>
                           ) : (
                             <>

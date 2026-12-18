@@ -29,6 +29,12 @@ const json = (body, status = 200) =>
 
 // Keyword-to-domain mapping for fast domain prioritization
 const ROLE_DOMAIN_MAP = {
+  'software development engineer': ['web-dev', 'databases', 'system-programming', 'cloud', 'devops'],
+  'software engineer': ['web-dev', 'databases', 'system-programming', 'cloud', 'devops'],
+  'software development': ['web-dev', 'databases', 'system-programming', 'cloud', 'devops'],
+  swe: ['web-dev', 'databases', 'system-programming', 'cloud', 'devops'],
+  developer: ['web-dev', 'databases', 'system-programming'],
+  programming: ['web-dev', 'system-programming', 'databases'],
   game: ['game-dev', 'system-programming'],
   gaming: ['game-dev', 'system-programming'],
   unity: ['game-dev'],
@@ -148,87 +154,95 @@ Deno.serve(async (req) => {
     const completedCourses = profile?.completed_courses ?? []
 
     const relevantDomains = inferDomains(queryText)
-    const maxSimilarity = rawMatches?.[0]?.similarity ?? 0
 
-    let seedCourseIds = []
-
-    // If similarity search yielded strong results, filter and prioritize them
-    if (maxSimilarity >= 0.42 && rawMatches?.length > 0) {
-      // Prioritize courses matching inferred domains or high similarity
-      const filtered = rawMatches.filter((m) => {
+    // Prioritize vector matches by inferred domain, then similarity
+    const prioritizedMatches = [...(rawMatches ?? [])]
+      .filter((m) => {
         const isDomainMatch = relevantDomains.length > 0 && relevantDomains.includes(m.domain)
         return isDomainMatch || m.similarity >= SIMILARITY_THRESHOLD
       })
-
-      // Sort domain matches first, then by similarity
-      filtered.sort((a, b) => {
+      .sort((a, b) => {
         const aDomain = relevantDomains.includes(a.domain) ? 1 : 0
         const bDomain = relevantDomains.includes(b.domain) ? 1 : 0
         if (aDomain !== bDomain) return bDomain - aDomain
-        return b.similarity - aDomain
+        return b.similarity - a.similarity
       })
 
-      seedCourseIds = (filtered.length >= 3 ? filtered : rawMatches).slice(0, 10).map((m) => m.id)
-    } else {
-      // Fallback: AI synthesis using catalog selection
-      console.log(`[generate-path] Max similarity ${maxSimilarity.toFixed(2)} is low; invoking AI course selection synthesis...`)
-      
-      const catalogSummary = catalog.map((c) => `- "${c.title}" (${c.domain}, ${c.difficulty}, ${c.resource_type ?? 'course'}): ${c.description}`).join('\n')
-      const synthesisPrompt = `The learner wants to achieve:
+    const fallbackMatches = prioritizedMatches.length >= 3 ? prioritizedMatches : (rawMatches ?? [])
+
+    // Build a focused candidate pool for LLM curation: top vector matches + domain catalog courses
+    const candidateMap = new Map()
+    for (const m of fallbackMatches) {
+      const full = catalog.find((c) => c.id === m.id)
+      if (full) candidateMap.set(full.id, full)
+    }
+    if (relevantDomains.length > 0) {
+      for (const c of catalog) {
+        if (relevantDomains.includes(c.domain) && !candidateMap.has(c.id)) {
+          candidateMap.set(c.id, c)
+        }
+      }
+    }
+    const candidates = (candidateMap.size >= 6 ? [...candidateMap.values()] : catalog).slice(0, 35)
+
+    let seedCourseIds = []
+
+    const catalogSummary = candidates
+      .map((c) => `- "${c.title}" (${c.domain}, ${c.difficulty}, ${c.resource_type ?? 'course'}): ${c.description}`)
+      .join('\n')
+
+    const synthesisPrompt = `The learner wants to achieve:
 Stated Goal / Message: "${message || profile?.goals}"
 Target Role: "${profile?.target_role || 'Not specified'}"
 Experience Level: "${profile?.experience_level || 'beginner'}"
 Interests: "${(profile?.interests || []).join(', ')}"
 
-Here is our course catalog:
+Here are the candidate courses from our catalog:
 ${catalogSummary}
 
-Select the 6 to 10 course titles that best create a step-by-step learning journey for this learner.
-Use EXACT titles from the catalog only. Do not invent course titles.`
+Select 6 to 8 course titles that best create a cohesive, step-by-step learning journey for this learner's goal, target role, and experience level.
+Avoid unrelated domains. Use EXACT titles from the list above only. Do not invent course titles.`
 
-      try {
-        const synthesisResult = await chat({
-          messages: [
-            {
-              role: 'system',
-              content: 'You are an expert curriculum advisor. Pick the best courses from the catalog for the user.',
-            },
-            { role: 'user', content: synthesisPrompt },
-          ],
-          responseSchema: SYNTHESIS_SCHEMA,
-          temperature: 0.2,
-        })
+    try {
+      const synthesisResult = await chat({
+        messages: [
+          {
+            role: 'system',
+            content: 'You are an expert curriculum advisor. Pick a focused, cohesive set of courses from the candidate list for the learner.',
+          },
+          { role: 'user', content: synthesisPrompt },
+        ],
+        responseSchema: SYNTHESIS_SCHEMA,
+        temperature: 0.2,
+      })
 
-        const selectedTitles = synthesisResult?.selected_course_titles ?? []
-        const titleToId = new Map(catalog.map((c) => [c.title.toLowerCase().trim(), c.id]))
+      const selectedTitles = synthesisResult?.selected_course_titles ?? []
+      const titleToId = new Map(catalog.map((c) => [c.title.toLowerCase().trim(), c.id]))
 
-        for (const title of selectedTitles) {
-          const matchId = titleToId.get(String(title).toLowerCase().trim())
-          if (matchId && !seedCourseIds.includes(matchId)) {
-            seedCourseIds.push(matchId)
-          }
+      for (const title of selectedTitles) {
+        const matchId = titleToId.get(String(title).toLowerCase().trim())
+        if (matchId && !seedCourseIds.includes(matchId)) {
+          seedCourseIds.push(matchId)
         }
-      } catch (synthErr) {
-        console.error('[generate-path] AI synthesis failed, falling back to top vector matches:', synthErr)
-        seedCourseIds = (rawMatches ?? []).slice(0, 8).map((m) => m.id)
       }
-
-      // If still empty, use top vector matches
-      if (seedCourseIds.length === 0) {
-        seedCourseIds = (rawMatches ?? []).slice(0, 8).map((m) => m.id)
-      }
+    } catch (synthErr) {
+      console.error('[generate-path] AI curation failed, falling back to top vector matches:', synthErr)
     }
 
-    // Graph resolution: Topological sort + prerequisite inclusion + milestone grouping
-    const orderedEntries = groupIntoMilestones(
-      resolvePathOrder(
-        catalog,
-        seedCourseIds,
-        edges,
-        completedCourses
-      ),
-      MILESTONE_SIZE
-    )
+    // True fallback only if LLM curation failed or returned no valid catalog titles
+    if (seedCourseIds.length === 0) {
+      seedCourseIds = fallbackMatches.slice(0, 6).map((m) => m.id)
+    }
+
+    // Cap seed courses and guard against transitive prerequisite bloat
+    seedCourseIds = seedCourseIds.slice(0, 8)
+    let resolved = resolvePathOrder(catalog, seedCourseIds, edges, completedCourses)
+    if (resolved.length > 12 && seedCourseIds.length > 5) {
+      resolved = resolvePathOrder(catalog, seedCourseIds.slice(0, 5), edges, completedCourses)
+    }
+
+    // Milestone grouping
+    const orderedEntries = groupIntoMilestones(resolved, MILESTONE_SIZE)
 
     const path = orderedEntries.map((entry, index) => ({
       course_id: entry.course.id,

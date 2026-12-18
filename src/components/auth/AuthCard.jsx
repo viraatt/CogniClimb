@@ -5,8 +5,13 @@ import { Input } from '@/components/ui/input'
 import { Card, CardHeader, CardTitle, CardDescription, CardContent } from '@/components/ui/card'
 
 /**
- * Map auth errors to actionable messages. Supabase Auth rate-limits signups
- * per project (free tier) — a bare 429 reads as "broken", so explain it.
+ * Map auth errors to actionable messages. Two failure modes need explaining:
+ *  - Supabase Auth rate-limits signups per project (free tier) — a bare 429
+ *    reads as "broken", so explain it.
+ *  - A network-level failure ("Failed to fetch") means the request never even
+ *    left the browser — e.g. the Supabase project was paused/deleted or
+ *    VITE_SUPABASE_URL points at a dead host. Wrong credentials instead come
+ *    back as a normal 400/401 JSON error, so the two are distinguishable.
  */
 function describeAuthError(message) {
   const raw = String(message ?? '')
@@ -14,6 +19,14 @@ function describeAuthError(message) {
     return (
       'Too many attempts — Supabase limits new sign-ups per hour on the ' +
       'free tier. Wait a little while and try again.'
+    )
+  }
+  if (/failed to fetch|fetch failed|network|econn(?:reset|refused)|getaddrinfo|enotfound|retryable|error sending request|load failed/i.test(raw)) {
+    return (
+      'Cannot reach Supabase — the request failed before reaching the server ' +
+      '(not a wrong-password issue). The project is likely paused or deleted, ' +
+      'or VITE_SUPABASE_URL in .env points at a dead host. Fix the project / ' +
+      'URL, restart the dev server, and try again.'
     )
   }
   return raw || 'Authentication failed'
