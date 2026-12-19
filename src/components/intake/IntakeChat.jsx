@@ -8,7 +8,7 @@ import { getProfile } from '@/hooks/profile/getProfile'
 import { regeneratePath } from '@/hooks/progress/regeneratePath'
 import ProfileDisplay from '@/components/profile/ProfileDisplay'
 
-const TIMEOUT_MS = 60000
+const TIMEOUT_MS = 90000
 
 export default function IntakeChat({ onProfileUpdated }) {
   const [draft, setDraft] = useState('')
@@ -74,12 +74,7 @@ export default function IntakeChat({ onProfileUpdated }) {
 
       // Step 2: Generate & sequence learning path
       setLoadingStage('sequencing')
-      try {
-        await regeneratePath(text)
-      } catch (genErr) {
-        console.warn('Auto-generation warning:', genErr)
-        // Profile is saved, user can still click re-sequence
-      }
+      await regeneratePath(text)
 
       if (timedOut) return
       clearTimeout(abortTimerRef.current)

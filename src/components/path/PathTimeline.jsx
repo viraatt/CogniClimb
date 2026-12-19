@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from 'react'
-import { getPath } from '@/hooks/path/getPath'
+import { getPaths } from '@/hooks/path/getPath'
 import { deletePath } from '@/hooks/path/deletePath'
 import { explainSteps } from '@/hooks/path/explainSteps'
+import { findResources } from '@/hooks/path/findResources'
 import { updateStepProgress } from '@/hooks/progress/updateStepProgress'
 import { regeneratePath } from '@/hooks/progress/regeneratePath'
 import { cn } from '@/lib/utils'
@@ -17,20 +18,26 @@ const STATUS_STYLES = {
  * progress controls (including unmarking & prerequisite lock) + delete & re-sequence.
  */
 export default function PathTimeline({ onChanged }) {
-  // undefined = still loading; null = loaded, no saved path.
-  const [path, setPath] = useState(undefined)
+  // undefined = still loading; [] = loaded, no saved paths.
+  const [paths, setPaths] = useState(undefined)
+  const [selectedPathId, setSelectedPathId] = useState(null)
   const [failed, setFailed] = useState(false)
   const [rationales, setRationales] = useState({})
   const [explainState, setExplainState] = useState('idle') // idle|loading|error
+  const [resourcesByStep, setResourcesByStep] = useState({})
+  const [loadingResourceStepId, setLoadingResourceStepId] = useState(null)
+  const [resourceErrorStepId, setResourceErrorStepId] = useState(null)
   const [busyStepId, setBusyStepId] = useState(null)
   const [resequencing, setResequencing] = useState(false)
   const [confirmDelete, setConfirmDelete] = useState(false)
   const [deleting, setDeleting] = useState(false)
 
+  const path = paths?.find((p) => p.id === selectedPathId) ?? paths?.[0] ?? null
+
   const load = useCallback(async () => {
     try {
-      const data = await getPath()
-      setPath(data)
+      const data = await getPaths()
+      setPaths(data)
     } catch {
       setFailed(true)
     }
@@ -38,9 +45,9 @@ export default function PathTimeline({ onChanged }) {
 
   useEffect(() => {
     let cancelled = false
-    getPath()
+    getPaths()
       .then((data) => {
-        if (!cancelled) setPath(data)
+        if (!cancelled) setPaths(data)
       })
       .catch(() => {
         if (!cancelled) setFailed(true)
@@ -50,7 +57,7 @@ export default function PathTimeline({ onChanged }) {
     }
   }, [])
 
-  const loading = !failed && path === undefined
+  const loading = !failed && paths === undefined
 
   function handleExplain() {
     if (!path || explainState === 'loading') return
@@ -99,13 +106,28 @@ export default function PathTimeline({ onChanged }) {
     }
   }
 
+  async function handleFindResources(step) {
+    if (!path || loadingResourceStepId) return
+    setLoadingResourceStepId(step.id)
+    setResourceErrorStepId(null)
+    try {
+      const items = await findResources(path.id, step.id)
+      setResourcesByStep((prev) => ({ ...prev, [step.id]: items }))
+    } catch {
+      setResourceErrorStepId(step.id)
+    } finally {
+      setLoadingResourceStepId(null)
+    }
+  }
+
   // Delete path
   async function handleDelete() {
     if (!path?.id || deleting) return
     setDeleting(true)
     try {
       await deletePath(path.id)
-      setPath(null)
+      setPaths((prev) => (prev ?? []).filter((p) => p.id !== path.id))
+      setSelectedPathId(null)
       setConfirmDelete(false)
       onChanged?.()
     } catch (err) {
@@ -158,7 +180,7 @@ export default function PathTimeline({ onChanged }) {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b pb-4">
         <div>
           <h2 className="text-lg font-semibold tracking-tight">
-            Your learning path
+            {path.title || 'Your learning path'}
           </h2>
           <p className="text-xs text-muted-foreground mt-0.5">
             Prerequisite DAG roadmap · {path.steps.length} sequential courses
@@ -166,6 +188,23 @@ export default function PathTimeline({ onChanged }) {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {paths.length > 1 && (
+            <select
+              aria-label="Switch learning path"
+              value={path.id}
+              onChange={(e) => {
+                setSelectedPathId(e.target.value)
+                setConfirmDelete(false)
+              }}
+              className="max-w-48 truncate rounded-md border bg-background px-2.5 py-1.5 text-xs font-medium"
+            >
+              {paths.map((p, idx) => (
+                <option key={p.id} value={p.id}>
+                  {p.title || `Path ${paths.length - idx}`} ({p.steps.length})
+                </option>
+              ))}
+            </select>
+          )}
           <button
             type="button"
             onClick={handleExplain}
@@ -240,10 +279,16 @@ export default function PathTimeline({ onChanged }) {
                 const prereqIds = path.prereqMap?.[step.course_id] ?? []
                 const unmetPrereqs = prereqIds
                   .map((id) => stepByCourseId.get(id))
-                  .filter((prereqStep) => prereqStep && prereqStep.status !== 'complete')
-                // Prerequisite-DAG Unlock Rule:
-                // Step is unlocked if it is already complete or all in-path prerequisites are complete.
+                  .filter(
+                    (prereqStep) =>
+                      prereqStep &&
+                      prereqStep.order_index < step.order_index &&
+                      prereqStep.status !== 'complete'
+                  )
+                // Prerequisite-DAG Unlock Rule (cycle-safe: only earlier steps can block):
+                // Step is unlocked if it is already complete or all earlier in-path prerequisites are complete.
                 const isUnlocked = step.status === 'complete' || unmetPrereqs.length === 0
+                const stepResources = resourcesByStep[step.id] ?? step.resources ?? null
 
                 return (
                   <li key={step.id} className="relative">
@@ -349,6 +394,43 @@ export default function PathTimeline({ onChanged }) {
                           <span className="font-semibold text-foreground">Why this: </span>
                           {rationales[step.id] ?? step.rationale_text}
                         </p>
+                      )}
+
+                      {/* Free resources list / trigger */}
+                      {Array.isArray(stepResources) && stepResources.length > 0 ? (
+                        <div className="mt-3 rounded-md border border-border/50 bg-background/80 p-2.5 text-xs">
+                          <p className="font-semibold text-foreground mb-1.5">Recommended free resources</p>
+                          <ul className="flex flex-col gap-1.5">
+                            {stepResources.map((res, rIdx) => (
+                              <li key={rIdx} className="flex items-center justify-between gap-2 text-muted-foreground">
+                                <span className="text-foreground">
+                                  • {res.name || res.title}
+                                </span>
+                                <span className="shrink-0 text-[11px] text-muted-foreground">
+                                  {[res.type, res.platform || res.source].filter(Boolean).join(' · ')}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : (
+                        <div className="mt-2.5 flex items-center gap-2">
+                          <button
+                            type="button"
+                            disabled={loadingResourceStepId === step.id}
+                            onClick={() => handleFindResources(step)}
+                            className="rounded border bg-background px-2.5 py-1 text-[11px] font-medium text-muted-foreground hover:bg-muted hover:text-foreground transition-colors disabled:opacity-50"
+                          >
+                            {loadingResourceStepId === step.id
+                              ? 'Searching free resources…'
+                              : 'Find free resources'}
+                          </button>
+                          {resourceErrorStepId === step.id && (
+                            <span className="text-[11px] text-destructive">
+                              Could not load resources. Try again.
+                            </span>
+                          )}
+                        </div>
                       )}
 
                       {/* Progress controls (10.2) + Lock notice & Unmark action */}

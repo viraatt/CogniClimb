@@ -91,6 +91,14 @@ const RESOURCE_TYPES = ['course', 'project', 'assessment']
 const SYNTHESIS_SCHEMA = {
   type: 'object',
   properties: {
+    is_in_scope: {
+      type: 'boolean',
+      description: 'True ONLY if the goal is within software engineering, computer science, data/AI, cloud/DevOps, cybersecurity, blockchain, or UI/UX tech design. False for non-tech or regulated professions (medicine, law, aviation, etc.).',
+    },
+    out_of_scope_reason: {
+      type: 'string',
+      description: 'If is_in_scope is false, a clear 1-2 sentence explanation of why this platform cannot generate a roadmap for this goal (e.g. requires an accredited MBBS/MD degree and clinical licensure).',
+    },
     selected_course_titles: {
       type: 'array',
       items: { type: 'string' },
@@ -123,7 +131,7 @@ const SYNTHESIS_SCHEMA = {
       description: 'Brief 1-2 sentence explanation of the roadmap selection.',
     },
   },
-  required: ['selected_course_titles', 'new_courses'],
+  required: ['is_in_scope', 'selected_course_titles', 'new_courses'],
 }
 
 Deno.serve(async (req) => {
@@ -225,24 +233,33 @@ Interests: "${(profile?.interests || []).join(', ')}"
 Here are the candidate courses currently in our catalog:
 ${catalogSummary}
 
-Build a cohesive, step-by-step learning journey of 6 to 8 courses total:
-1. Reuse matching courses from the candidate list above in "selected_course_titles" (use EXACT titles).
+Build a cohesive, step-by-step learning journey of 7 to 10 courses total:
+0. SCOPE CHECK FIRST: CogniClimb ONLY supports technology & software careers (software engineering, web/mobile/game dev, data science, AI/ML, cloud/DevOps, cybersecurity, databases, blockchain, UI/UX design). If the learner's goal or target role is outside tech (such as medicine/doctor/MBBS/nursing, law, aviation, trades, etc.), set "is_in_scope" to false, leave "selected_course_titles" and "new_courses" empty, and explain why in "out_of_scope_reason" (noting formal degree/licensure requirements if applicable).
+1. If in scope, set "is_in_scope" to true and reuse matching courses from the candidate list above in "selected_course_titles" (use EXACT titles).
 2. If essential languages, frameworks, or topics for the learner's goal/target role are missing from the catalog (for example Java, Spring Boot, Rust, etc.), generate those missing courses in "new_courses" instead of forcing unrelated catalog courses.
 3. For each course in "new_courses", list any "prerequisite_titles" using exact titles from "selected_course_titles" or "new_courses" so the DAG order is accurate.
 4. Keep "new_courses" focused on what is actually missing and appropriate for the learner's experience level.`
+
+    let outOfScopeError = null
 
     try {
       const synthesisResult = await chat({
         messages: [
           {
             role: 'system',
-            content: 'You are an expert curriculum architect. Reuse relevant catalog courses and synthesize missing courses when the catalog lacks core technologies for the learner goal.',
+            content: 'You are an expert tech curriculum architect. Enforce the technology/software scope guardrail strictly; if in scope, reuse relevant catalog courses and synthesize missing ones.',
           },
           { role: 'user', content: synthesisPrompt },
         ],
         responseSchema: SYNTHESIS_SCHEMA,
         temperature: 0.2,
       })
+
+      if (synthesisResult?.is_in_scope === false) {
+        outOfScopeError =
+          String(synthesisResult?.out_of_scope_reason ?? '').trim() ||
+          'CogniClimb only generates learning paths for software engineering, data/AI, cloud, cybersecurity, and tech design roles. Goals requiring accredited degrees or professional licensure (such as medicine or law) are outside this platform.'
+      } else {
 
       const titleToCourse = new Map(catalog.map((c) => [c.title.toLowerCase().trim(), c]))
 
@@ -336,24 +353,29 @@ Build a cohesive, step-by-step learning journey of 6 to 8 courses total:
           edges.push(...newEdges)
         }
       }
+      }
     } catch (synthErr) {
       console.error('[generate-path] AI curation failed, falling back to top vector matches:', synthErr)
     }
 
+    if (outOfScopeError) {
+      return json({ error: outOfScopeError }, 400)
+    }
+
     // True fallback only if LLM curation failed or returned no valid catalog titles
     if (seedCourseIds.length === 0) {
-      seedCourseIds = fallbackMatches.slice(0, 6).map((m) => m.id)
+      seedCourseIds = fallbackMatches.slice(0, 8).map((m) => m.id)
     }
 
     // Cap seed courses and guard against transitive prerequisite bloat
-    seedCourseIds = seedCourseIds.slice(0, 8)
+    seedCourseIds = seedCourseIds.slice(0, 10)
     let resolved = resolvePathOrder(catalog, seedCourseIds, edges, completedCourses)
-    if (resolved.length > 12 && seedCourseIds.length > 5) {
-      resolved = resolvePathOrder(catalog, seedCourseIds.slice(0, 5), edges, completedCourses)
+    if (resolved.length > 14 && seedCourseIds.length > 7) {
+      resolved = resolvePathOrder(catalog, seedCourseIds.slice(0, 7), edges, completedCourses)
     }
 
-    // Milestone grouping
-    const orderedEntries = groupIntoMilestones(resolved, MILESTONE_SIZE)
+    // Milestone grouping (preserve prerequisite order)
+    const orderedEntries = groupIntoMilestones(resolved, MILESTONE_SIZE, edges)
 
     const path = orderedEntries.map((entry, index) => ({
       course_id: entry.course.id,
@@ -376,10 +398,15 @@ Build a cohesive, step-by-step learning journey of 6 to 8 courses total:
     } = await authed.auth.getUser()
     if (!user) throw new Error('Not authenticated')
 
+    const pathTitle =
+      String(profile?.target_role || profile?.goals || message || 'Learning Path')
+        .trim()
+        .slice(0, 120)
+
     const { data: pathRow, error: pathInsertError } = await authed
       .from('learning_paths')
-      .insert({ user_id: user.id })
-      .select('id')
+      .insert({ user_id: user.id, title: pathTitle })
+      .select('id, title')
       .single()
     if (pathInsertError) throw pathInsertError
 
@@ -396,6 +423,7 @@ Build a cohesive, step-by-step learning journey of 6 to 8 courses total:
 
     return json({
       pathId: pathRow.id,
+      title: pathRow.title,
       path,
       generated_at: new Date().toISOString(),
     })

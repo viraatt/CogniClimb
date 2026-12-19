@@ -23,6 +23,9 @@ entrypoint = "functions/explain-step/index.js"
 [functions.tutor-chat]
 entrypoint = "functions/tutor-chat/index.js"
 
+[functions.find-resources]
+entrypoint = "functions/find-resources/index.js"
+
 [api]
 enabled = true
 # Port to use for the API URL.

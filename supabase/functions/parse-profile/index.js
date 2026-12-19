@@ -13,16 +13,26 @@ const LEVELS = ['beginner', 'intermediate', 'advanced']
 const PROFILE_SCHEMA = {
   type: 'object',
   properties: {
+    is_in_scope: {
+      type: 'boolean',
+      description: 'True ONLY if the goal is within technology/software careers (software engineering, web/mobile/game dev, data science, AI/ML, cloud/DevOps, cybersecurity, databases, blockchain, UI/UX design). False for non-tech or regulated professions (medicine/MBBS, law, aviation, etc.).',
+    },
+    out_of_scope_reason: {
+      type: 'string',
+      description: 'If is_in_scope is false, a concise 1-2 sentence explanation of why this platform cannot generate a roadmap for this goal.',
+    },
     goals: { type: 'string' },
     experience_level: { type: 'string', enum: LEVELS },
     interests: { type: 'array', items: { type: 'string' } },
     completed_courses: { type: 'array', items: { type: 'string' } },
     target_role: { type: 'string' },
   },
-  required: ['goals', 'experience_level', 'interests', 'completed_courses'],
+  required: ['is_in_scope', 'goals', 'experience_level', 'interests', 'completed_courses'],
 }
 
 const SYSTEM_PROMPT = `You extract a learner profile from free-text intake. Return ONLY a JSON object with these keys:
+- is_in_scope: boolean — true ONLY for technology/software careers (software engineering, web/mobile/game dev, data/AI, cloud/DevOps, cybersecurity, databases, blockchain, UI/UX design). Set to false for non-tech or regulated professions (e.g. medicine/doctor/MBBS, law, aviation, etc.).
+- out_of_scope_reason: string — if is_in_scope is false, explain why (e.g. formal medical degree/licensure required); otherwise empty string.
 - goals: string — the learner's primary learning objective
 - experience_level: one of "beginner", "intermediate", "advanced"
 - interests: array of topic/skill strings the learner mentioned or implied
@@ -118,6 +128,17 @@ Deno.serve(async (req) => {
       temperature: 0.2,
     })
     const profile = validateProfile(parsed)
+
+    if (parsed?.is_in_scope === false) {
+      return json(
+        {
+          error:
+            String(parsed?.out_of_scope_reason ?? '').trim() ||
+            'CogniClimb only supports technology and software engineering learning paths (software dev, data/AI, cloud/DevOps, cybersecurity, and UI/UX design).',
+        },
+        400
+      )
+    }
 
     // 3. Map completed-course titles -> ids.
     const completedCourseIds = await mapCourseTitlesToIds(

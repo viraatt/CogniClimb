@@ -123,8 +123,9 @@ export function resolvePathOrder(
  * milestone's step list as a "cap".
  * Returns entries with `milestone_group` starting at 1.
  */
-export function groupIntoMilestones(entries = [], groupSize = 3) {
+export function groupIntoMilestones(entries = [], groupSize = 3, edges = []) {
   const size = Math.max(1, Math.floor(groupSize))
+  const prereqLookup = buildPrereqLookup(edges)
   const chunks = []
 
   for (let i = 0; i < entries.length; i += size) {
@@ -135,8 +136,14 @@ export function groupIntoMilestones(entries = [], groupSize = 3) {
     })
 
     if (capIndex !== -1 && capIndex !== chunk.length - 1) {
-      const [capItem] = chunk.splice(capIndex, 1)
-      chunk.push(capItem)
+      const capId = chunk[capIndex]?.course?.id
+      const hasDependentAfter = chunk
+        .slice(capIndex + 1)
+        .some((later) => (prereqLookup.get(later?.course?.id) ?? []).includes(capId))
+      if (!hasDependentAfter) {
+        const [capItem] = chunk.splice(capIndex, 1)
+        chunk.push(capItem)
+      }
     }
 
     chunks.push(chunk)

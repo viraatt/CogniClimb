@@ -16,7 +16,7 @@
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta'
 const GROK_API_BASE = 'https://api.x.ai/v1'
-const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
+const DEFAULT_GEMINI_MODEL = 'gemini-3.5-flash-lite'
 const DEFAULT_GROK_MODEL = 'grok-3-mini'
 const EMBED_MODEL = 'gemini-embedding-001'
 const EMBED_DIMS = 768
@@ -151,8 +151,9 @@ export async function chat({
   // 1. Try fast, reliable Gemini models in order
   const modelsToTry = [
     DEFAULT_GEMINI_MODEL,
-    'gemini-2.5-flash-lite',
     'gemini-flash-lite-latest',
+    'gemini-3.6-flash',
+    'gemini-3.1-flash-lite',
   ]
   let lastError
 
@@ -178,6 +179,57 @@ export async function chat({
   }
 
   throw lastError ?? new Error('Chat failed on all configured AI providers')
+}
+
+/**
+ * Recommend top free learning resources by name & platform (no URLs),
+ * prioritizing YouTube, Reddit community picks, and reputable tech sites
+ * (Refactoring Guru, GeeksforGeeks, freeCodeCamp, MDN, official docs).
+ */
+export async function searchResources(prompt) {
+  const result = await chat({
+    messages: [
+      {
+        role: 'system',
+        content: `You are a tech learning researcher. Recommend 4 to 5 of the best free learning resources for a topic by NAME and PLATFORM ONLY (never output URLs).
+Prioritize:
+1. Well-known YouTube channels/playlists/videos (e.g., Traversy Media, freeCodeCamp.org, Corey Schafer, Amigoscode, TechWorld with Nana, Fireship, NeetCode).
+2. Community-vetted resources frequently recommended on Reddit (e.g., r/learnprogramming, r/cscareerquestions, r/java, r/Python, r/webdev).
+3. Famous engineering sites, blogs, and articles (e.g., Refactoring Guru, GeeksforGeeks (GFG), Baeldung, MDN Web Docs, roadmap.sh, official documentation).`,
+      },
+      { role: 'user', content: prompt },
+    ],
+    responseSchema: {
+      type: 'object',
+      properties: {
+        resources: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              name: {
+                type: 'string',
+                description: 'Exact name of the video, playlist, article, blog, or guide (no URLs).',
+              },
+              platform: {
+                type: 'string',
+                description: 'Platform or website name (e.g., YouTube, Reddit r/learnprogramming, Refactoring Guru, GeeksforGeeks, MDN, Official Docs).',
+              },
+              type: {
+                type: 'string',
+                description: 'Resource format (e.g., Video, Article, Blog, Thread, Docs).',
+              },
+            },
+            required: ['name', 'platform', 'type'],
+          },
+        },
+      },
+      required: ['resources'],
+    },
+    temperature: 0.2,
+  })
+
+  return Array.isArray(result?.resources) ? result.resources.slice(0, 5) : []
 }
 
 // ---------------------------------------------------------------------------
