@@ -85,20 +85,45 @@ function inferDomains(text = '') {
   return [...found]
 }
 
+const LEVELS = ['beginner', 'intermediate', 'advanced']
+const RESOURCE_TYPES = ['course', 'project', 'assessment']
+
 const SYNTHESIS_SCHEMA = {
   type: 'object',
   properties: {
     selected_course_titles: {
       type: 'array',
       items: { type: 'string' },
-      description: 'Ordered list of 6-10 exact course titles from the provided catalog that best build towards the user goal.',
+      description: 'Exact titles of existing catalog courses to include in the roadmap.',
+    },
+    new_courses: {
+      type: 'array',
+      description: 'New courses to create and add to the catalog for essential topics/technologies missing from the candidate list.',
+      items: {
+        type: 'object',
+        properties: {
+          title: { type: 'string' },
+          description: { type: 'string' },
+          domain: { type: 'string' },
+          difficulty: { type: 'string', enum: LEVELS },
+          duration_hours: { type: 'number' },
+          skills: { type: 'array', items: { type: 'string' } },
+          resource_type: { type: 'string', enum: RESOURCE_TYPES },
+          prerequisite_titles: {
+            type: 'array',
+            items: { type: 'string' },
+            description: 'Exact titles from selected_course_titles or new_courses that should be completed before this course.',
+          },
+        },
+        required: ['title', 'description', 'domain', 'difficulty', 'duration_hours', 'skills'],
+      },
     },
     rationale: {
       type: 'string',
       description: 'Brief 1-2 sentence explanation of the roadmap selection.',
     },
   },
-  required: ['selected_course_titles'],
+  required: ['selected_course_titles', 'new_courses'],
 }
 
 Deno.serve(async (req) => {
@@ -197,18 +222,21 @@ Target Role: "${profile?.target_role || 'Not specified'}"
 Experience Level: "${profile?.experience_level || 'beginner'}"
 Interests: "${(profile?.interests || []).join(', ')}"
 
-Here are the candidate courses from our catalog:
+Here are the candidate courses currently in our catalog:
 ${catalogSummary}
 
-Select 6 to 8 course titles that best create a cohesive, step-by-step learning journey for this learner's goal, target role, and experience level.
-Avoid unrelated domains. Use EXACT titles from the list above only. Do not invent course titles.`
+Build a cohesive, step-by-step learning journey of 6 to 8 courses total:
+1. Reuse matching courses from the candidate list above in "selected_course_titles" (use EXACT titles).
+2. If essential languages, frameworks, or topics for the learner's goal/target role are missing from the catalog (for example Java, Spring Boot, Rust, etc.), generate those missing courses in "new_courses" instead of forcing unrelated catalog courses.
+3. For each course in "new_courses", list any "prerequisite_titles" using exact titles from "selected_course_titles" or "new_courses" so the DAG order is accurate.
+4. Keep "new_courses" focused on what is actually missing and appropriate for the learner's experience level.`
 
     try {
       const synthesisResult = await chat({
         messages: [
           {
             role: 'system',
-            content: 'You are an expert curriculum advisor. Pick a focused, cohesive set of courses from the candidate list for the learner.',
+            content: 'You are an expert curriculum architect. Reuse relevant catalog courses and synthesize missing courses when the catalog lacks core technologies for the learner goal.',
           },
           { role: 'user', content: synthesisPrompt },
         ],
@@ -216,13 +244,96 @@ Avoid unrelated domains. Use EXACT titles from the list above only. Do not inven
         temperature: 0.2,
       })
 
-      const selectedTitles = synthesisResult?.selected_course_titles ?? []
-      const titleToId = new Map(catalog.map((c) => [c.title.toLowerCase().trim(), c.id]))
+      const titleToCourse = new Map(catalog.map((c) => [c.title.toLowerCase().trim(), c]))
 
-      for (const title of selectedTitles) {
-        const matchId = titleToId.get(String(title).toLowerCase().trim())
-        if (matchId && !seedCourseIds.includes(matchId)) {
-          seedCourseIds.push(matchId)
+      for (const title of synthesisResult?.selected_course_titles ?? []) {
+        const match = titleToCourse.get(String(title).toLowerCase().trim())
+        if (match && !seedCourseIds.includes(match.id)) {
+          seedCourseIds.push(match.id)
+        }
+      }
+
+      // Persist any newly synthesized courses into the catalog with embeddings
+      const rawNewCourses = Array.isArray(synthesisResult?.new_courses)
+        ? synthesisResult.new_courses.slice(0, 8)
+        : []
+
+      const createdPairs = []
+      for (const nc of rawNewCourses) {
+        const title = String(nc?.title ?? '').trim()
+        const description = String(nc?.description ?? '').trim()
+        if (!title || !description) continue
+
+        const existing = titleToCourse.get(title.toLowerCase())
+        if (existing) {
+          if (!seedCourseIds.includes(existing.id)) seedCourseIds.push(existing.id)
+          createdPairs.push({ spec: nc, course: existing })
+          continue
+        }
+
+        const domain = String(nc?.domain ?? 'general').trim().toLowerCase() || 'general'
+        const difficulty = LEVELS.includes(nc?.difficulty) ? nc.difficulty : 'beginner'
+        const resourceType = RESOURCE_TYPES.includes(nc?.resource_type) ? nc.resource_type : 'course'
+        const durationHours = Number(nc?.duration_hours) > 0 ? Number(nc.duration_hours) : 15
+        const skills = Array.isArray(nc?.skills)
+          ? nc.skills.map((s) => String(s).trim().toLowerCase()).filter(Boolean).slice(0, 8)
+          : []
+
+        let courseEmbedding = null
+        try {
+          const blob = [title, domain, difficulty, description, skills.join(', ')].filter(Boolean).join('\n')
+          const vec = await embed(blob)
+          if (Array.isArray(vec)) courseEmbedding = vec
+        } catch (embErr) {
+          console.warn(`[generate-path] Embedding failed for new course "${title}":`, embErr?.message)
+        }
+
+        const { data: inserted, error: insertErr } = await admin
+          .from('courses')
+          .insert({
+            title,
+            description,
+            domain,
+            difficulty,
+            duration_hours: durationHours,
+            skills,
+            resource_type: resourceType,
+            embedding: courseEmbedding,
+          })
+          .select('id, title, description, domain, difficulty, duration_hours, skills, resource_type, deliverable, pass_criteria')
+          .single()
+
+        if (insertErr) {
+          console.error(`[generate-path] Failed to insert synthesized course "${title}":`, insertErr.message)
+          continue
+        }
+
+        catalog.push(inserted)
+        titleToCourse.set(title.toLowerCase(), inserted)
+        if (!seedCourseIds.includes(inserted.id)) seedCourseIds.push(inserted.id)
+        createdPairs.push({ spec: nc, course: inserted })
+      }
+
+      // Persist prerequisite edges for newly created courses
+      const newEdges = []
+      for (const { spec, course } of createdPairs) {
+        const prereqTitles = Array.isArray(spec?.prerequisite_titles) ? spec.prerequisite_titles : []
+        for (const pt of prereqTitles) {
+          const pre = titleToCourse.get(String(pt).toLowerCase().trim())
+          if (pre && pre.id !== course.id) {
+            newEdges.push({ course_id: course.id, prerequisite_course_id: pre.id })
+          }
+        }
+      }
+
+      if (newEdges.length > 0) {
+        const { error: edgeErr } = await admin
+          .from('prerequisites')
+          .upsert(newEdges, { onConflict: 'course_id,prerequisite_course_id', ignoreDuplicates: true })
+        if (edgeErr) {
+          console.error('[generate-path] Failed to insert synthesized prerequisite edges:', edgeErr.message)
+        } else {
+          edges.push(...newEdges)
         }
       }
     } catch (synthErr) {

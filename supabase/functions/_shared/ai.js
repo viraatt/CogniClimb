@@ -16,8 +16,8 @@
 
 const GEMINI_API_BASE = 'https://generativelanguage.googleapis.com/v1beta'
 const GROK_API_BASE = 'https://api.x.ai/v1'
-const DEFAULT_GEMINI_MODEL = 'gemini-flash-lite-latest'
-const DEFAULT_GROK_MODEL = 'grok-2-1212'
+const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash'
+const DEFAULT_GROK_MODEL = 'grok-3-mini'
 const EMBED_MODEL = 'gemini-embedding-001'
 const EMBED_DIMS = 768
 const MAX_ATTEMPTS = 3
@@ -148,12 +148,11 @@ export async function chat({
     return text
   }
 
-  // 1. Try fast, reliable Gemini models in order of speed
+  // 1. Try fast, reliable Gemini models in order
   const modelsToTry = [
     DEFAULT_GEMINI_MODEL,
-    'gemini-3.1-flash-lite',
-    'gemini-3.5-flash-lite',
-    'gemini-3.6-flash',
+    'gemini-2.5-flash-lite',
+    'gemini-flash-lite-latest',
   ]
   let lastError
 
