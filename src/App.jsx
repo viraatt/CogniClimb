@@ -1,5 +1,6 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { NavLink } from 'react-router-dom'
+import { supabase } from '@/lib/supabaseClient'
 import SplashScreen from '@/components/SplashScreen'
 import { useSession } from '@/hooks/auth/useSession'
 import AuthCard from '@/components/auth/AuthCard'
@@ -19,11 +20,29 @@ const NAV_ITEMS = [
 
 function Shell({ children, session, theme, toggleTheme }) {
   const signedIn = Boolean(session)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef(null)
+
+  useEffect(() => {
+    function handleOutside(e) {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false)
+      }
+    }
+    if (menuOpen) document.addEventListener('mousedown', handleOutside)
+    return () => document.removeEventListener('mousedown', handleOutside)
+  }, [menuOpen])
+
+  async function handleLogout() {
+    setMenuOpen(false)
+    await supabase.auth.signOut()
+  }
+
   return (
     <div className="flex min-h-screen w-full flex-col">
       {/* Top navigation */}
-      <header className="sticky top-0 z-10 border-b bg-background/95 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-5xl items-center justify-between gap-4 px-6 py-3">
+      <header className="sticky top-0 z-10 border-b border-border/80 bg-background/90 backdrop-blur-md">
+        <div className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-6 py-3.5">
           <div className="flex items-center gap-6">
             <Logo />
             <nav aria-label="Primary" className="flex items-center gap-1">
@@ -63,9 +82,36 @@ function Shell({ children, session, theme, toggleTheme }) {
               )}
             </button>
             {signedIn ? (
-              <span className="hidden max-w-40 truncate text-xs text-muted-foreground md:block">
-                {session?.user?.email}
-              </span>
+              <div className="relative" ref={menuRef}>
+                <button
+                  type="button"
+                  onClick={() => setMenuOpen((o) => !o)}
+                  className="flex items-center gap-1.5 rounded-md border border-border/80 bg-card px-2.5 py-1.5 text-xs font-medium text-foreground transition-colors hover:bg-muted"
+                  aria-expanded={menuOpen}
+                  aria-haspopup="menu"
+                >
+                  <span className="max-w-36 truncate">{session?.user?.email}</span>
+                  <span className="text-[10px] text-muted-foreground">▾</span>
+                </button>
+                {menuOpen && (
+                  <div
+                    role="menu"
+                    className="absolute right-0 mt-1.5 w-48 rounded-md border border-border bg-popover p-1.5 shadow-md z-20"
+                  >
+                    <p className="truncate px-2 py-1 text-[11px] text-muted-foreground border-b border-border/60 mb-1">
+                      {session?.user?.email}
+                    </p>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={handleLogout}
+                      className="w-full rounded px-2 py-1.5 text-left text-xs font-medium text-destructive hover:bg-destructive/10 transition-colors"
+                    >
+                      Log out
+                    </button>
+                  </div>
+                )}
+              </div>
             ) : (
               <NavLink
                 to="/chat"

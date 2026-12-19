@@ -18,6 +18,12 @@ export default function IntakeChat({ onProfileUpdated }) {
   const [profile, setProfile] = useState(null)
   const [lastError, setLastError] = useState(null)
   const abortTimerRef = useRef(null)
+  const pendingGoalRef = useRef(null)
+  const textareaRef = useRef(null)
+
+  useEffect(() => {
+    textareaRef.current?.focus()
+  }, [])
 
   // Load any saved profile on mount.
   useEffect(() => {
@@ -66,15 +72,37 @@ export default function IntakeChat({ onProfileUpdated }) {
     }, TIMEOUT_MS)
 
     try {
-      // Step 1: Parse profile with Gemini
+      // Step 1: Parse profile with Gemini (or ask clarifying question if ambiguous)
       setLoadingStage('parsing')
-      const parsed = await submitIntake(text)
+      const intakeText = pendingGoalRef.current
+        ? `${pendingGoalRef.current} — Clarification: ${text}`
+        : text
+
+      const intakeResult = await submitIntake(intakeText)
       if (timedOut) return
+
+      if (intakeResult?.needsClarification) {
+        clearTimeout(abortTimerRef.current)
+        pendingGoalRef.current = intakeText
+        setMessages((prev) => [
+          ...prev,
+          {
+            role: 'assistant',
+            content: intakeResult.question,
+          },
+        ])
+        setStatus('idle')
+        setLoadingStage('')
+        return
+      }
+
+      pendingGoalRef.current = null
+      const parsed = intakeResult.profile
       setProfile(parsed)
 
       // Step 2: Generate & sequence learning path
       setLoadingStage('sequencing')
-      await regeneratePath(text)
+      await regeneratePath(intakeText)
 
       if (timedOut) return
       clearTimeout(abortTimerRef.current)
@@ -83,7 +111,7 @@ export default function IntakeChat({ onProfileUpdated }) {
         ...prev,
         {
           role: 'assistant',
-          content: 'Got it! I analyzed your goals, extracted your learner profile, and generated your prerequisite-sequenced learning path below.',
+          content: 'Got it! I analyzed your goals, extracted your learner profile, and generated your prerequisite-sequenced learning path.',
         },
       ])
       setStatus('success')
@@ -109,24 +137,28 @@ export default function IntakeChat({ onProfileUpdated }) {
   }
 
   return (
-    <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 p-6">
-      <header className="text-left">
-        <h1 className="text-2xl font-semibold tracking-tight">
+    <div className="flex max-h-[calc(100vh-6.5rem)] w-full flex-col gap-4 rounded-lg border border-border/80 bg-card p-5 shadow-xs">
+      <header className="shrink-0 text-left border-b border-border/60 pb-3">
+        <span className="font-mono-meta text-[11px] uppercase tracking-widest text-primary">
+          Intake & Profile
+        </span>
+        <h1 className="mt-1 text-2xl font-semibold tracking-tight">
           Tell me what you want to learn
         </h1>
-        <p className="mt-1 text-sm text-muted-foreground">
+        <p className="mt-1 text-xs text-muted-foreground">
           Describe your goal in plain English. Example: “I want to become a machine learning engineer and learn Python, pandas, and cloud deployment.”
         </p>
       </header>
 
-      {/* Previously saved / just-parsed profile. */}
-      {profile && <ProfileDisplay profile={profile} />}
+      <div className="no-scrollbar flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto">
+        {/* Previously saved / just-parsed profile. */}
+        {profile && <ProfileDisplay profile={profile} />}
 
-      {/* Message list */}
-      <div
-        aria-live="polite"
-        className="flex min-h-40 flex-col gap-3 rounded-lg border bg-background p-4"
-      >
+        {/* Message list */}
+        <div
+          aria-live="polite"
+          className="flex min-h-28 flex-col gap-3 rounded-lg border bg-background p-4"
+        >
         {messages.length === 0 ? (
           <p className="text-sm text-muted-foreground">
             Your conversation will appear here.
@@ -138,7 +170,7 @@ export default function IntakeChat({ onProfileUpdated }) {
               className={cn(
                 'max-w-[85%] whitespace-pre-wrap rounded-lg px-3 py-2 text-left text-sm',
                 message.isError && 'border border-destructive/30 bg-destructive/10 text-destructive',
-                message.role === 'user' && 'self-end bg-primary text-primary-foreground',
+                message.role === 'user' && 'self-end bg-primary/15 text-foreground border border-primary/30',
                 message.role === 'assistant' &&
                   !message.isError &&
                   'bg-muted self-start'
@@ -192,10 +224,13 @@ export default function IntakeChat({ onProfileUpdated }) {
             </button>
           </div>
         )}
+        </div>
       </div>
 
-      <form onSubmit={handleSubmit} className="flex gap-2">
+      <form onSubmit={handleSubmit} className="flex shrink-0 gap-2 pt-1">
         <Textarea
+          ref={textareaRef}
+          autoFocus
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
           placeholder="Describe your learning goal…"
@@ -206,7 +241,7 @@ export default function IntakeChat({ onProfileUpdated }) {
         <Button
           type="submit"
           disabled={!draft.trim() || status === 'loading'}
-          className="h-auto shrink-0 px-5"
+          className="cta-press h-auto shrink-0 px-5"
         >
           {status === 'loading' ? (
             <span className="flex items-center gap-1.5">

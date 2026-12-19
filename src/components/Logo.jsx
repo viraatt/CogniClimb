@@ -6,12 +6,12 @@ import { NavLink } from 'react-router-dom';
  * Renders the SVG graphic only (no title text) with "Cogni Climb" beside it.
  * Uses unique filter/gradient IDs to avoid clashes with SplashScreen.
  */
-export default function Logo() {
+export default function Logo({ showText = true, size = 40 }) {
   return (
     <NavLink to="/" className="flex items-center gap-2" style={{ textDecoration: 'none' }}>
       <svg
-        width="40"
-        height="40"
+        width={size}
+        height={size}
         viewBox="180 75 140 175"
         xmlns="http://www.w3.org/2000/svg"
       >
@@ -48,10 +48,21 @@ export default function Logo() {
           d="M250 200 L250 170 L220 170 L220 140 L280 140 L280 110 L250 110 L250 80"
           fill="none"
           stroke="#06b6d4"
+          strokeOpacity="0.35"
           strokeWidth="5"
           strokeLinecap="round"
           strokeLinejoin="round"
+        />
+        {/* Traveling signal pulse along the path */}
+        <path
+          d="M250 200 L250 170 L220 170 L220 140 L280 140 L280 110 L250 110 L250 80"
+          fill="none"
+          stroke="url(#logoHexGrad)"
+          strokeWidth="5.5"
+          strokeLinecap="round"
+          strokeLinejoin="round"
           filter="url(#logoNeonGlow)"
+          className="logo-path-pulse"
         />
         {/* Node points */}
         <circle cx="250" cy="200" r="6" fill="#06b6d4" filter="url(#logoNeonGlow)" />
@@ -59,9 +70,11 @@ export default function Logo() {
         <circle cx="280" cy="140" r="5" fill="#6366f1" />
         <circle cx="250" cy="80" r="8" fill="#8b5cf6" filter="url(#logoNeonGlow)" />
       </svg>
-      <span style={{ fontSize: '1.1rem', fontWeight: 700, background: 'linear-gradient(90deg,#06b6d4,#8b5cf6)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
-        Cogni<span style={{ WebkitTextFillColor: '#8b5cf6' }}>Climb</span>
-      </span>
+      {showText && (
+        <span style={{ fontSize: '1.1rem', fontWeight: 700, background: 'linear-gradient(90deg,#06b6d4,#8b5cf6)', WebkitBackgroundClip: 'text', WebkitTextFillColor: 'transparent' }}>
+          Cogni<span style={{ WebkitTextFillColor: '#8b5cf6' }}>Climb</span>
+        </span>
+      )}
     </NavLink>
   );
 }

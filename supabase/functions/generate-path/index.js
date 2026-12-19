@@ -29,12 +29,12 @@ const json = (body, status = 200) =>
 
 // Keyword-to-domain mapping for fast domain prioritization
 const ROLE_DOMAIN_MAP = {
-  'software development engineer': ['web-dev', 'databases', 'system-programming', 'cloud', 'devops'],
-  'software engineer': ['web-dev', 'databases', 'system-programming', 'cloud', 'devops'],
-  'software development': ['web-dev', 'databases', 'system-programming', 'cloud', 'devops'],
-  swe: ['web-dev', 'databases', 'system-programming', 'cloud', 'devops'],
-  developer: ['web-dev', 'databases', 'system-programming'],
-  programming: ['web-dev', 'system-programming', 'databases'],
+  'software development engineer': ['web-dev', 'databases', 'cloud', 'devops'],
+  'software engineer': ['web-dev', 'databases', 'cloud', 'devops'],
+  'software development': ['web-dev', 'databases', 'cloud', 'devops'],
+  swe: ['web-dev', 'databases', 'cloud', 'devops'],
+  developer: ['web-dev', 'databases'],
+  programming: ['web-dev', 'databases'],
   game: ['game-dev', 'system-programming'],
   gaming: ['game-dev', 'system-programming'],
   unity: ['game-dev'],
@@ -87,6 +87,21 @@ function inferDomains(text = '') {
 
 const LEVELS = ['beginner', 'intermediate', 'advanced']
 const RESOURCE_TYPES = ['course', 'project', 'assessment']
+const ALLOWED_DOMAINS = new Set([
+  'web-dev',
+  'backend-dev',
+  'data-science',
+  'ai-engineering',
+  'cloud',
+  'devops',
+  'cybersecurity',
+  'system-programming',
+  'databases',
+  'mobile-dev',
+  'game-dev',
+  'design',
+  'blockchain',
+])
 
 const SYNTHESIS_SCHEMA = {
   type: 'object',
@@ -238,7 +253,8 @@ Build a cohesive, step-by-step learning journey of 7 to 10 courses total:
 1. If in scope, set "is_in_scope" to true and reuse matching courses from the candidate list above in "selected_course_titles" (use EXACT titles).
 2. If essential languages, frameworks, or topics for the learner's goal/target role are missing from the catalog (for example Java, Spring Boot, Rust, etc.), generate those missing courses in "new_courses" instead of forcing unrelated catalog courses.
 3. For each course in "new_courses", list any "prerequisite_titles" using exact titles from "selected_course_titles" or "new_courses" so the DAG order is accurate.
-4. Keep "new_courses" focused on what is actually missing and appropriate for the learner's experience level.`
+4. Keep "new_courses" focused on what is actually missing and appropriate for the learner's experience level.
+5. DISAMBIGUATION: If the goal/interests mention "low-level design", "low level system design", "LLD", "object-oriented design", or "design patterns" (without C/OS/kernel/hardware), focus ONLY on OOP, SOLID principles, Design Patterns, UML, Clean Architecture, and API/schema modeling — do NOT select C, OS internals, or Computer Architecture courses.`
 
     let outOfScopeError = null
 
@@ -288,7 +304,8 @@ Build a cohesive, step-by-step learning journey of 7 to 10 courses total:
           continue
         }
 
-        const domain = String(nc?.domain ?? 'general').trim().toLowerCase() || 'general'
+        const rawDomain = String(nc?.domain ?? 'web-dev').trim().toLowerCase()
+        const domain = ALLOWED_DOMAINS.has(rawDomain) ? rawDomain : 'web-dev'
         const difficulty = LEVELS.includes(nc?.difficulty) ? nc.difficulty : 'beginner'
         const resourceType = RESOURCE_TYPES.includes(nc?.resource_type) ? nc.resource_type : 'course'
         const durationHours = Number(nc?.duration_hours) > 0 ? Number(nc.duration_hours) : 15
@@ -420,6 +437,18 @@ Build a cohesive, step-by-step learning journey of 7 to 10 courses total:
       }))
     )
     if (stepsError) throw stepsError
+
+    // Enforce max 5 paths per user: evict oldest / least-recently-used paths beyond 5
+    const { data: userPaths } = await authed
+      .from('learning_paths')
+      .select('id, generated_at')
+      .eq('user_id', user.id)
+      .order('generated_at', { ascending: false })
+
+    if (Array.isArray(userPaths) && userPaths.length > 5) {
+      const idsToDelete = userPaths.slice(5).map((p) => p.id)
+      await authed.from('learning_paths').delete().in('id', idsToDelete)
+    }
 
     return json({
       pathId: pathRow.id,

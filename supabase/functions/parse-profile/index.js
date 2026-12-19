@@ -21,6 +21,14 @@ const PROFILE_SCHEMA = {
       type: 'string',
       description: 'If is_in_scope is false, a concise 1-2 sentence explanation of why this platform cannot generate a roadmap for this goal.',
     },
+    needs_clarification: {
+      type: 'boolean',
+      description: 'True ONLY if the goal is genuinely ambiguous between two distinct tech tracks (e.g. "low level system design" could mean OOP/Design Patterns vs C/OS; "architect" could mean Cloud vs Software; "learn coding" has no direction). False if the goal is clear enough to build a path.',
+    },
+    clarifying_question: {
+      type: 'string',
+      description: 'If needs_clarification is true, one short question offering 2 concrete options to confirm the track before generating.',
+    },
     goals: { type: 'string' },
     experience_level: { type: 'string', enum: LEVELS },
     interests: { type: 'array', items: { type: 'string' } },
@@ -33,11 +41,14 @@ const PROFILE_SCHEMA = {
 const SYSTEM_PROMPT = `You extract a learner profile from free-text intake. Return ONLY a JSON object with these keys:
 - is_in_scope: boolean — true ONLY for technology/software careers (software engineering, web/mobile/game dev, data/AI, cloud/DevOps, cybersecurity, databases, blockchain, UI/UX design). Set to false for non-tech or regulated professions (e.g. medicine/doctor/MBBS, law, aviation, etc.).
 - out_of_scope_reason: string — if is_in_scope is false, explain why (e.g. formal medical degree/licensure required); otherwise empty string.
+- needs_clarification: boolean — set to false whenever the learner's goal is clear enough to build a path. Set to true ONLY when the input is genuinely ambiguous between distinct tech tracks (e.g. "low level system design" without specifying OOP/Design Patterns vs C/OS/hardware, or "learn coding" with no direction).
+- clarifying_question: string — if needs_clarification is true, ask ONE concise question with 2 concrete options; otherwise empty string.
 - goals: string — the learner's primary learning objective
 - experience_level: one of "beginner", "intermediate", "advanced"
 - interests: array of topic/skill strings the learner mentioned or implied
 - completed_courses: array of course/skill names the learner said they already know
 - target_role: string — the job role they want, or empty string if unknown
+Disambiguation: In software engineering, "low level system design" / "low-level design" / "LLD" means Object-Oriented Design, SOLID principles, Design Patterns, and class/API modeling (target_role: "Software Engineer"), NOT C/OS/kernel/hardware systems programming unless they explicitly mention C, OS, kernel, embedded, or hardware.
 Do not invent facts. If something is not mentioned, use a sensible default (beginner, empty array).`
 
 function validateProfile(value) {
@@ -102,8 +113,22 @@ Deno.serve(async (req) => {
 
   try {
     const body = await req.json().catch(() => ({}))
-    const message = String(body?.message ?? '').trim()
-    if (!message) return json({ error: 'Message is required' }, 400)
+    const rawMessage = String(body?.message ?? '')
+      .replace(/[\u0000-\u001F\u007F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+
+    if (!rawMessage) return json({ error: 'Message is required' }, 400)
+    if (rawMessage.length < 4) {
+      return json({ error: 'Please describe your learning goal in a bit more detail.' }, 400)
+    }
+    if (rawMessage.length > 600) {
+      return json({ error: 'Please keep your goal under 600 characters.' }, 400)
+    }
+    if (!/[a-zA-Z]{2,}/.test(rawMessage)) {
+      return json({ error: 'Please enter a valid learning goal in plain English.' }, 400)
+    }
+    const message = rawMessage
 
     // Clients: authed (user-owned writes, RLS) + service-role (catalog lookup).
     const authed = createAuthedClient(req)
@@ -138,6 +163,13 @@ Deno.serve(async (req) => {
         },
         400
       )
+    }
+
+    if (parsed?.needs_clarification === true && String(parsed?.clarifying_question ?? '').trim()) {
+      return json({
+        needsClarification: true,
+        question: String(parsed.clarifying_question).trim(),
+      })
     }
 
     // 3. Map completed-course titles -> ids.

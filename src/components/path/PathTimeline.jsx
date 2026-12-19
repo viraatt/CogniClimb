@@ -172,22 +172,24 @@ export default function PathTimeline({ onChanged }) {
     else milestones.push({ group: step.milestone_group ?? 1, steps: [step] })
   }
 
+  const activeTitle =
+    path.title || path.steps?.[0]?.courses?.title || 'Your learning path'
+
   return (
     <section
       aria-label="Your learning path"
-      className="rounded-lg border bg-background p-5 text-left"
+      className="rounded-lg border border-border/80 bg-card p-5 text-left shadow-xs"
     >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b pb-4">
-        <div>
-          <h2 className="text-lg font-semibold tracking-tight">
-            {path.title || 'Your learning path'}
-          </h2>
-          <p className="text-xs text-muted-foreground mt-0.5">
-            Prerequisite DAG roadmap · {path.steps.length} sequential courses
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mb-5 flex flex-col gap-3 border-b border-border/60 pb-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <h2 className="text-xl font-semibold tracking-tight">
+              {activeTitle}
+            </h2>
+            <p className="font-mono-meta text-xs text-muted-foreground mt-0.5">
+              Prerequisite DAG roadmap · {path.steps.length} sequential courses
+            </p>
+          </div>
           {paths.length > 1 && (
             <select
               aria-label="Switch learning path"
@@ -196,15 +198,24 @@ export default function PathTimeline({ onChanged }) {
                 setSelectedPathId(e.target.value)
                 setConfirmDelete(false)
               }}
-              className="max-w-48 truncate rounded-md border bg-background px-2.5 py-1.5 text-xs font-medium"
+              className="max-w-56 truncate rounded-md border bg-background px-2.5 py-1.5 text-xs font-medium"
             >
-              {paths.map((p, idx) => (
-                <option key={p.id} value={p.id}>
-                  {p.title || `Path ${paths.length - idx}`} ({p.steps.length})
-                </option>
-              ))}
+              {paths.map((p, idx) => {
+                const fallbackName =
+                  p.steps?.[0]?.courses?.title ||
+                  p.steps?.[0]?.courses?.domain ||
+                  `Path ${paths.length - idx}`
+                return (
+                  <option key={p.id} value={p.id}>
+                    {p.title || fallbackName} ({p.steps.length})
+                  </option>
+                )
+              })}
             </select>
           )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={handleExplain}
@@ -264,13 +275,13 @@ export default function PathTimeline({ onChanged }) {
       <ol className="flex flex-col gap-6">
         {milestones.map((milestone, mIndex) => (
           <li key={milestone.group}>
-            {/* Milestone marker (8.3). */}
-            <div className="mb-3 flex items-center gap-2">
-              <span className="inline-flex size-6 items-center justify-center rounded-full bg-primary text-xs font-semibold text-primary-foreground">
-                {mIndex + 1}
+            {/* Milestone marker (8.3) — Warm Print chapter header */}
+            <div className="mb-3 flex items-center gap-2.5 border-b border-border/60 pb-2">
+              <span className="font-mono-meta inline-flex size-6 items-center justify-center rounded-sm bg-primary text-xs font-semibold text-primary-foreground">
+                {String(mIndex + 1).padStart(2, '0')}
               </span>
-              <span className="text-sm font-semibold tracking-wide text-foreground">
-                Milestone {mIndex + 1}
+              <span className="font-display text-base font-semibold tracking-tight text-foreground">
+                Chapter {mIndex + 1}
               </span>
             </div>
 

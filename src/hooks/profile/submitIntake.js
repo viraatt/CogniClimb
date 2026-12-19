@@ -32,9 +32,16 @@ export async function submitIntake(message) {
     throw new Error(data.error)
   }
 
+  if (data?.needsClarification) {
+    return {
+      needsClarification: true,
+      question: data.question,
+    }
+  }
+
   if (!data?.profile) {
     throw new Error('No profile data returned from server')
   }
 
-  return data.profile
+  return { profile: data.profile, needsClarification: false }
 }

@@ -10,9 +10,9 @@ export default function ProfileDisplay({ profile, className }) {
   if (!profile) return null
 
   return (
-    <Card className={cn('text-left', className)} aria-label="Your learner profile">
-      <CardHeader>
-        <CardTitle className="text-lg">Your learner profile</CardTitle>
+    <Card className={cn('rounded-lg text-left shadow-none', className)} aria-label="Your learner profile">
+      <CardHeader className="pb-2">
+        <CardTitle className="font-display text-base font-semibold">Your learner profile</CardTitle>
       </CardHeader>
 
       <CardContent>
